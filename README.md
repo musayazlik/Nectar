@@ -237,7 +237,7 @@ Nectar is free and open source. If it makes your desktop nicer, starring the rep
 
 ## Contact
 
-Questions, feedback or anything that does not fit an issue: [contact@kua8.lol](mailto:contact@kua8.lol).
+Questions, feedback or anything that does not fit an issue: [hello@madebysonder.eu](mailto:hello@madebysonder.eu).
 
 ## License
 
