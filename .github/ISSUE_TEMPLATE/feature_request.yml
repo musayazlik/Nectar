@@ -1,7 +1,7 @@
 name: Feature request
 description: Suggest an idea or improvement for Nectar
 title: "[Feature]: "
-labels: ["enhancement"]
+type: Feature
 body:
   - type: markdown
     attributes:
