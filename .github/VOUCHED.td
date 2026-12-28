@@ -1,15 +1,16 @@
 # People whose pull requests run CI by themselves. Anyone else waits for the run-ci label.
 # One GitHub login per line, without @. "-login reason" denounces an account.
 # Maintainers change it by commenting vouch, vouch @login, unvouch or denounce.
-Armone0
+armone0
 chirayupatel9
-Halilibrahimeris
+cvcvka5
+halilibrahimeris
 huseyinozcanasta
-KaanHaciomeroglu
+kaanhaciomeroglu
 kagangungor
-KaraOnTop
-KurfaCore
-L1berrr
-LegendKaymak
+karaontop
+kurfacore
+l1berrr
+legendkaymak
 lukaszfreak
 wsalas19
