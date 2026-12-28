@@ -745,8 +745,27 @@ fn web_app_shortcut(path: &str, args: Option<&str>) -> Option<String> {
     crate::taskbar_pins::shortcut_for_web_app(&app_id)
 }
 
+/// The shell needs COM to open some targets, Store apps among them.
+struct ShellCom(bool);
+
+impl ShellCom {
+    fn init() -> Self {
+        use windows::Win32::System::Com::{CoInitializeEx, COINIT_APARTMENTTHREADED, COINIT_DISABLE_OLE1DDE};
+        Self(unsafe { CoInitializeEx(None, COINIT_APARTMENTTHREADED | COINIT_DISABLE_OLE1DDE) }.is_ok())
+    }
+}
+
+impl Drop for ShellCom {
+    fn drop(&mut self) {
+        if self.0 {
+            unsafe { windows::Win32::System::Com::CoUninitialize() };
+        }
+    }
+}
+
 /// Opens a path, shortcut or shell app id through the shell.
 pub(crate) fn launch_path(path: &str, args: Option<&str>) {
+    let _com = ShellCom::init();
     if let Some(lnk) = web_app_shortcut(path, args) {
         return launch_path(&lnk, None);
     }
