@@ -3357,6 +3357,13 @@ fn collect_shortcuts(dir: &std::path::Path, apps: &mut Vec<AppInfo>, depth: i32)
     }
 }
 
+pub fn release_overlay_clicks(app: &AppHandle) {
+    if let Some(win) = app.get_webview_window("overlay") {
+        let _ = win.set_ignore_cursor_events(true);
+        MH_LAST_OV_IGNORE.store(-1, Ordering::Relaxed);
+    }
+}
+
 pub fn sync_overlays(app: &AppHandle) {
     // Don't reposition while splash is playing
     if crate::state::OVERLAY_IN_SPLASH.load(Ordering::Relaxed) {

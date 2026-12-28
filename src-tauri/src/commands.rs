@@ -2373,6 +2373,8 @@ pub fn set_splash_fullscreen(app: AppHandle, fullscreen: bool) {
         } else {
             let _ = win.hide();
             crate::state::SPLASH_FINISHED.store(true, Ordering::Relaxed);
+            // A skipped intro leaves the window taking clicks until the mouse moves.
+            crate::services::release_overlay_clicks(&app);
             crate::services::sync_overlays(&app);
         }
     }
