@@ -1,6 +1,18 @@
 use std::collections::HashMap;
 use tauri::Manager;
 
+/// Swaps the finished file in, so a crash mid-write cannot leave half a file.
+pub fn write_whole(path: &std::path::Path, content: &str) -> std::io::Result<()> {
+    // Follows a link, for people who keep the file in a synced folder.
+    let target = std::fs::canonicalize(path).unwrap_or_else(|_| path.to_path_buf());
+    let temp = target.with_extension("json.tmp");
+    std::fs::write(&temp, content)?;
+    std::fs::rename(&temp, &target).or_else(|_| {
+        let _ = std::fs::remove_file(&temp);
+        std::fs::write(&target, content)
+    })
+}
+
 pub fn get_now_ms() -> i64 {
     std::time::SystemTime::now()
         .duration_since(std::time::UNIX_EPOCH)
