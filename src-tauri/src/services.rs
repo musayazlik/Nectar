@@ -1253,8 +1253,6 @@ pub fn setup_system_worker(app_handle: AppHandle) -> Sender<SystemCommand> {
         let mut is_desktop_focused = false;
         let mut is_shell_launcher_focused = false;
         let my_process_id = std::process::id();
-        let mut last_monitor_update = Instant::now() - Duration::from_secs(5);
-        let mut cached_scale = 1.0f64;
         
         loop {
             if SHUTTING_DOWN.load(Ordering::Relaxed) {
@@ -1263,12 +1261,6 @@ pub fn setup_system_worker(app_handle: AppHandle) -> Sender<SystemCommand> {
             }
             unsafe {
                 let now = Instant::now();
-                if now.duration_since(last_monitor_update) > Duration::from_millis(1000) {
-                    if let Some(m) = handle_visibility.primary_monitor().ok().flatten() {
-                        cached_scale = m.scale_factor();
-                        last_monitor_update = now;
-                    }
-                }
                 use windows::Win32::Graphics::Gdi::{MonitorFromWindow, GetMonitorInfoA, MONITORINFO, MONITOR_DEFAULTTONEAREST};
                 let mut hwnd = GetForegroundWindow();
                 
@@ -1385,8 +1377,8 @@ pub fn setup_system_worker(app_handle: AppHandle) -> Sender<SystemCommand> {
                                         should_overlap = false;
                                         if let Some(dr) = crate::state::dock_overlap_rect("dock") {
                                             {
-                                                let scale = cached_scale;
-                                                let d_left = (dr.x as f64 * scale) as i32;
+                                                let scale = crate::state::ui_scale_for(&handle_visibility, "dock");
+                                                let d_left = screen_rect.left + (dr.x as f64 * scale) as i32;
                                                 let d_right = d_left + (dr.width as f64 * scale) as i32;
                                                 let res_h = (56.0 * scale) as i32;
                                                 let trigger_y = screen_rect.bottom - res_h;
@@ -1400,8 +1392,8 @@ pub fn setup_system_worker(app_handle: AppHandle) -> Sender<SystemCommand> {
 
                                         if let Some(nr) = crate::state::notch_rects().lock().ok().and_then(|m| m.get("main").copied()) {
                                             {
-                                                let scale = cached_scale;
-                                                let n_left = (nr.x as f64 * scale) as i32;
+                                                let scale = crate::state::ui_scale_for(&handle_visibility, "main");
+                                                let n_left = screen_rect.left + (nr.x as f64 * scale) as i32;
                                                 let n_right = n_left + (nr.width as f64 * scale) as i32;
                                                 let res_h = (36.0 * scale) as i32;
                                                 let trigger_y = screen_rect.top + res_h;
@@ -1483,12 +1475,13 @@ pub fn setup_system_worker(app_handle: AppHandle) -> Sender<SystemCommand> {
                     if cover.covered {
                         return Some(true);
                     }
+                    let scale = crate::state::ui_scale_for(&handle_visibility, label);
                     Some(if is_dock {
                         crate::state::dock_overlap_rect(label)
-                            .is_some_and(|dr| cover.rects.iter().any(|r| rect_hits_dock(r, mx, cover.bottom, dr, cached_scale)))
+                            .is_some_and(|dr| cover.rects.iter().any(|r| rect_hits_dock(r, mx, cover.bottom, dr, scale)))
                     } else {
                         crate::state::notch_rects().lock().ok().and_then(|m| m.get(label).copied())
-                            .is_some_and(|nr| cover.rects.iter().any(|r| rect_hits_notch(r, mx, my, nr, cached_scale)))
+                            .is_some_and(|nr| cover.rects.iter().any(|r| rect_hits_notch(r, mx, my, nr, scale)))
                     })
                 };
                 if !fg_on("dock") {
@@ -1586,17 +1579,19 @@ pub fn setup_system_worker(app_handle: AppHandle) -> Sender<SystemCommand> {
                             if covers {
                                 true
                             } else if is_dock {
+                                let scale = crate::state::ui_scale_for(&handle_visibility, &label);
                                 crate::state::dock_overlap_rect(&label).is_some_and(|dr| {
-                                    let d_left = mx + (dr.x as f64 * cached_scale) as i32;
-                                    let d_right = d_left + (dr.width as f64 * cached_scale) as i32;
-                                    let trigger_y = screen.bottom - (56.0 * cached_scale) as i32;
+                                    let d_left = mx + (dr.x as f64 * scale) as i32;
+                                    let d_right = d_left + (dr.width as f64 * scale) as i32;
+                                    let trigger_y = screen.bottom - (56.0 * scale) as i32;
                                     rect.left < d_right - 4 && rect.right > d_left + 4 && rect.bottom > trigger_y + 4
                                 })
                             } else {
+                                let scale = crate::state::ui_scale_for(&handle_visibility, &label);
                                 crate::state::notch_rects().lock().ok().and_then(|m| m.get(&label).copied()).is_some_and(|nr| {
-                                    let n_left = mx + (nr.x as f64 * cached_scale) as i32;
-                                    let n_right = n_left + (nr.width as f64 * cached_scale) as i32;
-                                    let trigger_y = screen.top + (36.0 * cached_scale) as i32;
+                                    let n_left = mx + (nr.x as f64 * scale) as i32;
+                                    let n_right = n_left + (nr.width as f64 * scale) as i32;
+                                    let trigger_y = screen.top + (36.0 * scale) as i32;
                                     rect.left < n_right - 4 && rect.right > n_left + 4 && rect.top < trigger_y - 4
                                 })
                             }
@@ -2061,6 +2056,22 @@ static MOUSE_DIRTY: AtomicBool = AtomicBool::new(false);
 static MOUSE_WORKER: OnceLock<std::thread::Thread> = OnceLock::new();
 static MOUSE_WORKER_LAST_MS: AtomicI64 = AtomicI64::new(0);
 
+/// Re-run hit-testing after a window reports its CSS scale or a fresh rect.
+pub fn wake_mouse_worker() {
+    let mut pt = windows::Win32::Foundation::POINT::default();
+    if unsafe { windows::Win32::UI::WindowsAndMessaging::GetCursorPos(&mut pt) }.is_ok() {
+        MOUSE_X.store(pt.x, Ordering::Relaxed);
+        MOUSE_Y.store(pt.y, Ordering::Relaxed);
+    }
+    MH_LAST_MAIN_IGNORE.store(-1, Ordering::Relaxed);
+    MH_LAST_DOCK_IGNORE.store(-1, Ordering::Relaxed);
+    MH_LAST_OV_IGNORE.store(-1, Ordering::Relaxed);
+    if let Ok(mut m) = crate::state::dock_extra_last_ignore().lock() { for v in m.values_mut() { *v = -1; } }
+    if let Ok(mut m) = crate::state::notch_extra_last_ignore().lock() { for v in m.values_mut() { *v = -1; } }
+    MOUSE_DIRTY.store(true, Ordering::Relaxed);
+    if let Some(worker) = MOUSE_WORKER.get() { worker.unpark(); }
+}
+
 pub fn mouse_worker_report() -> String {
     let last = MOUSE_WORKER_LAST_MS.load(Ordering::Relaxed);
     let ago = if last == 0 { "never".to_string() } else { format!("{}ms ago", now_ms() - last) };
@@ -2127,6 +2138,7 @@ fn notch_x_span(scale: f64) -> Option<(i32, i32)> {
 }
 
 fn start_mouse_worker(app_handle: AppHandle) {
+    MOUSE_DIRTY.store(true, Ordering::Relaxed);
     let worker = std::thread::Builder::new()
         .name("mouse-worker".into())
         .spawn(move || loop {
@@ -2191,7 +2203,7 @@ fn volume_mixer_physical_rect_for(app: &AppHandle) -> Option<(i32, i32, i32, i32
     let (x, y, width, height) = (*crate::state::VOLUME_MIXER_RECT.lock().ok()?)?;
     let ov_win = app.get_webview_window("overlay")?;
     let monitor = ov_win.primary_monitor().ok().flatten()?;
-    let scale = monitor.scale_factor();
+    let scale = crate::state::ui_scale_for(app, "overlay");
     let pos = monitor.position();
     Some((
         pos.x + (x * scale) as i32,
@@ -2399,7 +2411,7 @@ unsafe fn process_mouse_move(app_handle: &AppHandle, cursor: windows::Win32::Fou
                         if in_window {
                             if let Ok(region) = crate::state::dock_rects().try_lock() {
                                 if let Some(r) = region.get("dock").copied() {
-                                    let scale = dock_win.scale_factor().unwrap_or(1.0);
+                                    let scale = crate::state::ui_scale_for(app_handle, dock_win.label());
                                     let pad_x = (5.0 * scale) as i32;
                                     let pad_y_top = (8.0 * scale) as i32;
                                     let pad_y_bottom = (5.0 * scale) as i32;
@@ -2424,7 +2436,7 @@ unsafe fn process_mouse_move(app_handle: &AppHandle, cursor: windows::Win32::Fou
                             if !is_click_interactive && MENU_IS_OPEN.load(Ordering::Relaxed) {
                                 if let Ok(rect) = MENU_RECT.try_lock() {
                                     if let Some(r) = *rect {
-                                        let scale = dock_win.scale_factor().unwrap_or(1.0);
+                                        let scale = crate::state::ui_scale_for(app_handle, dock_win.label());
                                         let rx = win_pos.x + (r.x as f64 * scale) as i32 - (5.0 * scale) as i32;
                                         let ry = win_pos.y + (r.y as f64 * scale) as i32 - (5.0 * scale) as i32;
                                         let rw = (r.width as f64 * scale) as i32 + (10.0 * scale) as i32;
@@ -2440,7 +2452,7 @@ unsafe fn process_mouse_move(app_handle: &AppHandle, cursor: windows::Win32::Fou
 
                     // Hot-edge detection (Bottom edge)
                     let in_dock_hover = crate::state::get_flag(crate::state::dock_hovered(), "dock");
-                    let scale = dock_win.scale_factor().unwrap_or(1.0);
+                    let scale = crate::state::ui_scale_for(app_handle, dock_win.label());
                     let over_dock_span = !edge_area_narrow(app_handle, "nectar-dock-edge-area")
                         || dock_span.map_or(true, |(l, r)| {
                             let pad = (60.0 * scale) as i32;
@@ -2511,7 +2523,7 @@ unsafe fn process_mouse_move(app_handle: &AppHandle, cursor: windows::Win32::Fou
                         let notch_fs = notch_suppressed(app_handle, "main");
                         let in_notch_hover = !notch_fs && crate::state::get_flag(crate::state::notch_hovered(), "main");
                         let mut is_notch_hovered = false;
-                        let scale = main_win.scale_factor().unwrap_or(1.0);
+                        let scale = crate::state::ui_scale_for(app_handle, main_win.label());
                         let over_notch_span = !edge_area_narrow(app_handle, "nectar-notch-edge-area")
                             || notch_x_span(scale).map_or(true, |(l, r)| {
                                 let pad = (60.0 * scale) as i32;
@@ -2537,7 +2549,7 @@ unsafe fn process_mouse_move(app_handle: &AppHandle, cursor: windows::Win32::Fou
                         if let Some((win_pos, _)) = main_rect_val {
                             if let Ok(region) = crate::state::notch_rects().try_lock() {
                                 if let Some(r) = region.get("main").copied() {
-                                    let scale = main_win.scale_factor().unwrap_or(1.0);
+                                    let scale = crate::state::ui_scale_for(app_handle, main_win.label());
                                     let pad_x = (20.0 * scale) as i32;
                                     let pad_y_bottom = (5.0 * scale) as i32;
                                     // Hysteresis keeps the notch interactive a little past
@@ -2659,7 +2671,7 @@ unsafe fn process_mouse_move(app_handle: &AppHandle, cursor: windows::Win32::Fou
                     && app_handle.primary_monitor().ok().flatten().is_some_and(|m| {
                         let ms = m.size();
                         let mp = m.position();
-                        let sc = m.scale_factor() * overlay_nectar_scale;
+                        let sc = crate::state::ui_scale_for(app_handle, "overlay") * overlay_nectar_scale;
                         let nw = (42.0 * sc) as i32;
                         let nh = (196.0 * sc) as i32;
                         let nx = if volume_right { mp.x + ms.width as i32 - nw } else { mp.x };
@@ -2713,7 +2725,7 @@ unsafe fn process_mouse_move(app_handle: &AppHandle, cursor: windows::Win32::Fou
                     let over_left = in_mixer || if let Ok(Some(m)) = ov_win.primary_monitor() {
                         let ms = m.size();
                         let mp = m.position();
-                        let sc = m.scale_factor() * overlay_nectar_scale;
+                        let sc = crate::state::ui_scale_for(app_handle, "overlay") * overlay_nectar_scale;
                         let nw = (42.0 * sc) as i32;
                         let nh = (196.0 * sc) as i32;
                         let nx = mp.x;
@@ -2724,7 +2736,7 @@ unsafe fn process_mouse_move(app_handle: &AppHandle, cursor: windows::Win32::Fou
                     let over_right = if let Ok(Some(m)) = ov_win.primary_monitor() {
                         let ms = m.size();
                         let mp = m.position();
-                        let sc = m.scale_factor() * overlay_nectar_scale;
+                        let sc = crate::state::ui_scale_for(app_handle, "overlay") * overlay_nectar_scale;
                         let nw = (42.0 * sc) as i32;
                         let nh = (196.0 * sc) as i32;
                         let nx = mp.x + ms.width as i32 - nw;
@@ -2996,7 +3008,7 @@ fn hit_test_extra_dock_windows(app_handle: &AppHandle, cursor: windows::Win32::F
 
         let mut is_click_interactive = false;
         let mut dock_span: Option<(i32, i32)> = None;
-        let scale = dock_win.scale_factor().unwrap_or(1.0);
+        let scale = crate::state::ui_scale_for(app_handle, &label);
 
         let dock_rect_val = crate::state::dock_window_rects().lock().ok().and_then(|m| m.get(&label).copied());
         if let Some((win_pos, win_size)) = dock_rect_val {
@@ -3110,7 +3122,7 @@ fn hit_test_extra_notch_windows(app_handle: &AppHandle, cursor: windows::Win32::
         let Ok(hwnd) = main_win.hwnd() else { continue };
         let Some((mon_x, mon_y, mon_w, _mon_h)) = monitor_rect_for_hwnd(hwnd) else { continue };
 
-        let scale = main_win.scale_factor().unwrap_or(1.0);
+        let scale = crate::state::ui_scale_for(app_handle, &label);
         let notch_fs = notch_suppressed(app_handle, &label);
         let in_notch_hover = !notch_fs && crate::state::get_flag(crate::state::notch_hovered(), &label);
         let in_top_band = cursor.y <= (mon_y + (8.0 * scale) as i32) &&

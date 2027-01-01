@@ -26,6 +26,7 @@ pub fn set_menu_open(window: Window, open: bool, rect: Option<IntRect>) {
     if let Ok(mut r) = MENU_RECT.lock() {
         *r = rect;
     }
+    crate::services::wake_mouse_worker();
 }
 
 #[tauri::command]
@@ -85,6 +86,7 @@ pub async fn update_dock_rect(window: Window, rect: IntRect, expanded: Option<bo
     if let Ok(mut m) = crate::state::dock_rects().lock() {
         m.insert(window.label().to_string(), rect);
     }
+    crate::services::wake_mouse_worker();
 }
 
 #[tauri::command]
@@ -92,6 +94,16 @@ pub async fn update_notch_rect(window: Window, rect: IntRect) {
     if let Ok(mut m) = crate::state::notch_rects().lock() {
         m.insert(window.label().to_string(), rect);
     }
+    crate::services::wake_mouse_worker();
+}
+
+/// The webview reports its real CSS-pixel scale (window.devicePixelRatio). WebView2 applies the
+/// Windows "Text size" setting on top of the monitor DPI, so the window's scale_factor() is not
+/// enough to turn getBoundingClientRect() rects into screen pixels.
+#[tauri::command]
+pub fn report_ui_scale(window: Window, scale: f64) {
+    crate::state::set_ui_scale(window.label(), scale);
+    crate::services::wake_mouse_worker();
 }
 
 #[tauri::command]
@@ -2359,7 +2371,7 @@ fn notch_anchor(app: &AppHandle) -> Option<(i32, i32)> {
         .map(|(label, _)| label.clone())
         .unwrap_or_else(|| "main".to_string());
     let (pos, _) = windows.get(&label).copied()?;
-    let scale = app.get_webview_window(&label)?.scale_factor().ok()?;
+    let scale = crate::state::ui_scale_for(app, &label);
     let rect = crate::state::notch_rects().lock().ok()?.get(&label).copied()?;
 
     let centre_x = pos.x + ((rect.x as f64 + rect.width as f64 / 2.0) * scale) as i32;
@@ -4528,7 +4540,7 @@ pub fn pointer_over_notch(window: Window) -> bool {
     }
     let Some((win_pos, _)) = main_window_rects().lock().ok().and_then(|m| m.get(&label).copied()) else { return false };
     let Some(r) = notch_rects().lock().ok().and_then(|m| m.get(&label).copied()) else { return false };
-    let scale = window.scale_factor().unwrap_or(1.0);
+    let scale = crate::state::ui_scale_for(window.app_handle(), &label);
     let left = win_pos.x + (r.x as f64 * scale) as i32;
     let right = left + (r.width as f64 * scale) as i32;
     let top = win_pos.y;

@@ -191,8 +191,9 @@ fn window_report(app: &AppHandle) -> String {
         let pos = win.outer_position().map(|p| format!("{},{}", p.x, p.y)).unwrap_or_else(|_| "?".into());
         let size = win.outer_size().map(|s| format!("{}x{}", s.width, s.height)).unwrap_or_else(|_| "?".into());
         let scale = win.scale_factor().unwrap_or(0.0);
+        let ui_scale = crate::state::ui_scale_for(app, &label);
         let visible = win.is_visible().unwrap_or(false);
-        out.push_str(&format!("  {label}: pos={pos} size={size} scale={scale} visible={visible}\n"));
+        out.push_str(&format!("  {label}: pos={pos} size={size} scale={scale} ui_scale={ui_scale} visible={visible}\n"));
     }
     if let Ok(m) = crate::state::dock_rects().lock() {
         for (label, r) in m.iter() {

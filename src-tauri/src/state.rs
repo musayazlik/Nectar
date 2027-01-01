@@ -2,7 +2,7 @@ use std::sync::{atomic::{AtomicBool, AtomicU32, AtomicI64}, Mutex, OnceLock};
 use std::sync::mpsc::Sender;
 use std::collections::HashMap;
 use crate::types::{SystemCommand, IntRect, AppInfo};
-use tauri::{AppHandle, PhysicalPosition, PhysicalSize};
+use tauri::{AppHandle, Manager, PhysicalPosition, PhysicalSize};
 
 pub static COMMAND_SENDER: OnceLock<Sender<SystemCommand>> = OnceLock::new();
 pub static NATIVE_TASKBAR_HIDDEN: AtomicBool = AtomicBool::new(false);
@@ -41,6 +41,10 @@ label_map!(dock_overlap, i32);
 label_map!(notch_overlap, i32);
 label_map!(dock_window_rects, (PhysicalPosition<i32>, PhysicalSize<u32>));
 label_map!(main_window_rects, (PhysicalPosition<i32>, PhysicalSize<u32>));
+// CSS px to physical px ratio reported by each webview (window.devicePixelRatio). WebView2 applies
+// the Windows "Text size" accessibility scale on top of DPI, so tao's scale_factor() alone is not
+// enough to convert getBoundingClientRect() rects to screen pixels.
+label_map!(ui_scales, f64);
 label_map!(dock_appbar_registered, bool);
 label_map!(main_appbar_registered, bool);
 
@@ -91,6 +95,28 @@ pub fn set_i64(map: &'static Mutex<HashMap<String, i64>>, label: &str, value: i6
     }
 }
 
+pub fn set_ui_scale(label: &str, scale: f64) {
+    if !scale.is_finite() || scale <= 0.0 {
+        return;
+    }
+    if let Ok(mut m) = ui_scales().lock() {
+        m.insert(label.to_string(), scale.clamp(0.25, 8.0));
+    }
+}
+
+/// CSS px → physical px factor for a webview window. Uses the scale reported by the page itself
+/// (which includes WebView2's Windows text scale), falling back to the window DPI until it reports.
+pub fn ui_scale_for(app: &AppHandle, label: &str) -> f64 {
+    let reported = ui_scales().lock().ok().and_then(|m| m.get(label).copied());
+    reported
+        .filter(|s| s.is_finite() && *s > 0.0)
+        .unwrap_or_else(|| {
+            app.get_webview_window(label)
+                .and_then(|w| w.scale_factor().ok())
+                .unwrap_or(1.0)
+        })
+}
+
 pub fn clear_window_state(label: &str) {
     if let Ok(mut m) = dock_rects().lock() { m.remove(label); }
     if let Ok(mut m) = dock_overlap_rects().lock() { m.remove(label); }
@@ -105,6 +131,7 @@ pub fn clear_window_state(label: &str) {
     if let Ok(mut m) = notch_overlap().lock() { m.remove(label); }
     if let Ok(mut m) = dock_window_rects().lock() { m.remove(label); }
     if let Ok(mut m) = main_window_rects().lock() { m.remove(label); }
+    if let Ok(mut m) = ui_scales().lock() { m.remove(label); }
     if let Ok(mut m) = dock_appbar_registered().lock() { m.remove(label); }
     if let Ok(mut m) = main_appbar_registered().lock() { m.remove(label); }
     if let Ok(mut m) = dock_extra_last_ignore().lock() { m.remove(label); }
@@ -193,4 +220,20 @@ pub static SETTINGS_CACHE: OnceLock<Mutex<HashMap<String, serde_json::Value>>> =
 pub fn dock_overlap_rect(label: &str) -> Option<IntRect> {
     dock_overlap_rects().lock().ok().and_then(|m| m.get(label).copied())
         .or_else(|| dock_rects().lock().ok().and_then(|m| m.get(label).copied()))
+}
+
+#[cfg(test)]
+mod tests {
+    #[test]
+    fn ui_scale_ignores_invalid_values_and_clears_with_the_window() {
+        crate::state::set_ui_scale("test-scale-window", 1.2);
+        assert_eq!(crate::state::ui_scales().lock().unwrap().get("test-scale-window"), Some(&1.2));
+        crate::state::set_ui_scale("test-scale-window", f64::NAN);
+        crate::state::set_ui_scale("test-scale-window", 0.0);
+        assert_eq!(crate::state::ui_scales().lock().unwrap().get("test-scale-window"), Some(&1.2));
+        crate::state::set_ui_scale("test-scale-window-high", 99.0);
+        assert_eq!(crate::state::ui_scales().lock().unwrap().get("test-scale-window-high"), Some(&8.0));
+        crate::state::clear_window_state("test-scale-window");
+        assert!(!crate::state::ui_scales().lock().unwrap().contains_key("test-scale-window"));
+    }
 }

@@ -24,7 +24,7 @@ import { NotchNewYear } from "./components/NotchNewYear";
 import { useNewYear } from "./newYear";
 import { saveWinterSetting } from "./settings/winterSetting";
 import { useStopwatch } from "./hooks/useStopwatch";
-import { isLinux } from "./platform";
+import { isLinux, reportUiScale } from "./platform";
 import { dateLocale, t as translate, useT } from "./i18n";
 import { NotchShelf, useShelf } from "./components/NotchShelf";
 import { parseCcLayout, parsePanelOrder, resolveCcLayout, type CcKind } from "./panelOrder";
@@ -585,6 +585,7 @@ function App() {
   useEffect(() => {
     let lastSent = "";
     const updateRect = () => {
+      reportUiScale();
       if (nectarRef.current && isNotchWindow) {
         const rect = nectarRef.current.getBoundingClientRect();
         const card = tourActive || movedOpen ? document.querySelector('.tour-bar, .moved-card')?.getBoundingClientRect() : undefined;

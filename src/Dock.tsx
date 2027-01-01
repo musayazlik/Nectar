@@ -16,6 +16,7 @@ import { StartMenu, startMenuSize } from "./StartMenu";
 import { startStyleOf, warmStartMenu } from "./startData";
 import { appIdentity, isBrowserHost, isIdentifier, isSameApp, itemKey, packageFamilyFromAumid, packageFamilyFromWindowsAppsPath, profileDirectory, webAppId, type AppInfo } from "./apps";
 import { useSolidIcon } from "./solidIcon";
+import { reportUiScale } from "./platform";
 
 const isNectarWindow = (app: { name: string; path: string }) =>
   app.path.toLowerCase().includes('nectar.exe') || app.name.toLowerCase() === 'nectar';
@@ -644,6 +645,7 @@ const Dock = memo(function Dock() {
   useEffect(() => {
     let lastSent = "";
     const updateRect = () => {
+      reportUiScale();
       if (dockRef.current) {
         const rect = dockRef.current.getBoundingClientRect();
         const hasPreview = !!previewData;

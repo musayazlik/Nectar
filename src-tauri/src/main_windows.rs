@@ -125,6 +125,7 @@ fn main() {
             launch_new_instance,
             update_dock_rect,
             update_notch_rect,
+            report_ui_scale,
             focus_agent_window,
             agent_answer,
             pick_agent_sound,
